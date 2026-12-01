@@ -262,8 +262,12 @@ def answer_remote_ann(
             requires_human=requires_human,
         )
 
-        if escalation is None:
-            escalation = multilingual_safety_response(question)
+        from .multilingual_safety import prefer_urgent_escalation
+
+        escalation = prefer_urgent_escalation(
+            escalation,
+            multilingual_safety_response(question),
+        )
 
         if escalation is not None:
             return escalation

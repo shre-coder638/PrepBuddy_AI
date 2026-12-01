@@ -765,19 +765,20 @@ def openwa_webhook(request):
                 )
                 from django.conf import settings as assistant_settings
 
-                if (
-                    escalation is None
-                    and getattr(
-                        assistant_settings,
-                        "CHATBOT_BACKEND",
-                        "rag",
-                    ) in ("ann", "remote_ann")
-                ):
+                if getattr(
+                    assistant_settings,
+                    "CHATBOT_BACKEND",
+                    "rag",
+                ) in ("ann", "remote_ann"):
                     from chatbot.ann.multilingual_safety import (
                         multilingual_safety_response,
+                        prefer_urgent_escalation,
                     )
 
-                    escalation = multilingual_safety_response(message)
+                    escalation = prefer_urgent_escalation(
+                        escalation,
+                        multilingual_safety_response(message),
+                    )
 
                 if escalation is not None:
                     result = escalation

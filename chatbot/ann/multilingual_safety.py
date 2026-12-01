@@ -167,3 +167,18 @@ def multilingual_safety_response(question):
         }
 
     return None
+
+
+def prefer_urgent_escalation(general, multilingual):
+    """Preserve emergency guidance over generic clinical referrals."""
+
+    if (
+        multilingual is not None
+        and multilingual.get("answer") == URGENT_RESPONSE
+    ):
+        return multilingual
+
+    if general is not None:
+        return general
+
+    return multilingual
