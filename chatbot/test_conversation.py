@@ -184,3 +184,59 @@ def test_does_not_resolve_unrecognized_followup_phrase():
     ]
 
     assert resolve_followup_question("What about tomorrow?", history) is None
+
+
+@pytest.mark.django_db
+def test_assistant_can_store_long_reply(assistant_session):
+    content = "A" * 3500
+
+    message = save_conversation_message(
+        assistant_session,
+        "assistant",
+        content,
+    )
+
+    assert message.content == content
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("role,length", [
+    ("patient", 1001),
+    ("assistant", 3501),
+])
+def test_message_length_limit(assistant_session, role, length):
+    with pytest.raises(ValueError):
+        save_conversation_message(
+            assistant_session,
+            role,
+            "A" * length,
+        )
+
+
+@pytest.mark.parametrize("question", [
+    "And when?",
+    "When should I stop?",
+    "When do I stop?",
+    "What time?",
+    "How long before?",
+    "And after that?",
+    "What about it?",
+    "Can you explain that?",
+    "What does that mean?",
+])
+def test_context_dependent_followup_recognition(question):
+    from chatbot.conversation import is_context_dependent_followup
+
+    assert is_context_dependent_followup(question)
+
+
+@pytest.mark.parametrize("question", [
+    "What should I wear?",
+    "When should I arrive?",
+    "Which documents should I bring?",
+    "How do I prepare for my procedure?",
+])
+def test_independent_question_does_not_require_history(question):
+    from chatbot.conversation import is_context_dependent_followup
+
+    assert not is_context_dependent_followup(question)

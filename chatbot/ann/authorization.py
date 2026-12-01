@@ -9,6 +9,8 @@ from .evidence import (
     is_valid_stored_evidence,
 )
 from .explicit_lookup import is_exact_instruction_lookup
+from .reviewed_topics import authorize_reviewed_topic
+from .reviewed_preparation import authorize_reviewed_preparation
 
 
 UNSUPPORTED_REQUEST = re.compile(
@@ -92,4 +94,15 @@ def authorize_stored_evidence(question, record, *, protocol_id):
     if is_exact_instruction_lookup(question, record):
         return True
 
-    return False
+    return (
+        authorize_reviewed_topic(
+            question,
+            record,
+            protocol_id=protocol_id,
+        )
+        or authorize_reviewed_preparation(
+            question,
+            record,
+            protocol_id=protocol_id,
+        )
+    )

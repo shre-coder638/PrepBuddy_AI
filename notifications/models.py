@@ -1,4 +1,4 @@
-﻿
+
 from django.db import models
 from uuid import uuid4
 
@@ -29,6 +29,17 @@ class WhatsAppConversationMessage(models.Model):
         WhatsAppAssistantSession,
         on_delete=models.CASCADE,
         related_name="messages",
+    )
+    procedure = models.ForeignKey(
+        "procedures.Procedure",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="whatsapp_conversation_messages",
+    )
+    protocol_id_at_message = models.PositiveBigIntegerField(
+        null=True,
+        blank=True,
     )
     role = models.CharField(max_length=20, choices=ROLE_CHOICES)
     content = models.TextField()

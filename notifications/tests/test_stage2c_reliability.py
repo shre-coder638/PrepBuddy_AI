@@ -104,7 +104,7 @@ def test_processed_duplicate_inbound_message_does_not_send_second_reply(
 
 
 @pytest.mark.django_db
-def test_failed_primary_and_fallback_send_releases_claim_for_retry(
+def test_uncertain_primary_send_releases_claim_for_retry(
     webhook_client, setup_data
 ):
     with (
@@ -124,11 +124,10 @@ def test_failed_primary_and_fallback_send_releases_claim_for_retry(
         ).status_code == 200
         mock_send.reset_mock()
 
-        # First attempt: primary response and fallback both fail.
-        # Retry: primary response send succeeds.
+        # First attempt: primary delivery is uncertain.
+        # Retry uses the original outbound deduplication key.
         mock_send.side_effect = [
             RuntimeError("primary send failed"),
-            RuntimeError("fallback send failed"),
             None,
         ]
 
@@ -141,10 +140,13 @@ def test_failed_primary_and_fallback_send_releases_claim_for_retry(
         record = ProcessedWhatsAppMessage.objects.get(
             message_id="stage2c-send-retry"
         )
-        assert first.status_code == 500
+        assert first.status_code == 503
         assert first.json()["answered"] is False
+        assert first.json()["delivery_uncertain"] is True
+        assert first.json()["fallback"] is False
         assert record.is_processed is False
         assert record.processing_started_at is None
+        assert mock_send.call_count == 1
 
         second = send_patient_message(
             webhook_client,
@@ -158,7 +160,13 @@ def test_failed_primary_and_fallback_send_releases_claim_for_retry(
         assert record.is_processed is True
         assert record.processing_started_at is None
         assert mock_answer.call_count == 2
-        assert mock_send.call_count == 3
+        assert mock_send.call_count == 2
+
+        for call in mock_send.call_args_list:
+            assert call.kwargs["dedupe_key"] == (
+                "inbound:stage2c-send-retry:assistant_answer"
+            )
+            assert call.kwargs["purpose"] == "assistant_answer"
 
 
 @pytest.mark.django_db
@@ -178,11 +186,16 @@ def test_assistant_history_write_failure_does_not_send_duplicate_reply(
             "needs_clinical_team": False,
         }
 
-        def save_patient_but_fail_assistant(*, session, role, content):
+        def save_patient_but_fail_assistant(
+            *, session, role, content, procedure=None
+        ):
             if role == "assistant":
                 raise RuntimeError("conversation history database unavailable")
             return real_save_conversation_message(
-                session=session, role=role, content=content
+                session=session,
+                role=role,
+                content=content,
+                procedure=procedure,
             )
 
         mock_save.side_effect = save_patient_but_fail_assistant
@@ -208,6 +221,10 @@ def test_assistant_history_write_failure_does_not_send_duplicate_reply(
         )
         assert WhatsAppConversationMessage.objects.filter(
             session=session,
+            procedure=setup_data["procedure"],
+            protocol_id_at_message=(
+                setup_data["procedure"].protocol_id
+            ),
             role="patient",
             content="When should I arrive?",
         ).exists()

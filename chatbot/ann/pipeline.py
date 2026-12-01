@@ -12,7 +12,8 @@ from .authorization import authorize_evidence
 from .multilingual_safety import multilingual_safety_response
 from .clarification import assess_clarification
 from .e5_retrieval import retrieve_e5_steps
-from .evidence import select_candidate_evidence
+from .semantic_candidates import select_semantic_candidates as select_candidate_evidence
+from .retrieval_query import build_retrieval_query
 from .preparation_intent import is_preparation_overview
 from .protocol_overview import build_protocol_overview
 
@@ -173,7 +174,7 @@ def answer_with_ann(
 
     try:
         records = retrieve_e5_steps(
-            question,
+            build_retrieval_query(question, protocol_id=protocol_id),
             protocol_id=protocol_id,
             limit=10,
             **corpus_kwargs,

@@ -1472,3 +1472,346 @@ def test_ambiguous_assistant_send_does_not_send_second_reply(
 
     record.refresh_from_db()
     assert record.is_processed is True
+
+
+@pytest.mark.parametrize("scenario", [
+    "expired_prep",
+    "expired_attention",
+    "ready_with_expired",
+    "multiple_upcoming",
+    "ambiguous_phone",
+    "analysis_failure",
+])
+@patch("notifications.views.answer_question")
+@patch("notifications.views.send_openwa_message")
+@patch("notifications.views.requests.get")
+def test_assistant_selection_database_regressions(
+    mock_get,
+    mock_send,
+    mock_answer,
+    webhook_client,
+    setup_data,
+    scenario,
+):
+    from copy import copy
+    from datetime import timedelta
+    from unittest.mock import patch
+    from django.utils import timezone
+
+    from notifications.assistant_selection import (
+        select_registered_patient,
+        select_upcoming_procedure,
+    )
+
+    procedure = setup_data["procedure"]
+    patient = procedure.patient
+    phone = "910000000001"
+
+    mock_get.return_value = Mock(status_code=200)
+    mock_get.return_value.json.return_value = {
+        "phone": phone,
+    }
+
+    mock_answer.return_value = {
+        "answer": "Follow your stored preparation instructions.",
+        "sources": [],
+        "needs_clinical_team": False,
+    }
+
+    at = timezone.now()
+
+    activation = post_event(
+        webhook_client,
+        "message.received",
+        {
+            "id": f"selection-{scenario}-activation",
+            "from": f"{phone}@c.us",
+            "body": "TALK TO ASSISTANT",
+        },
+    )
+
+    assert activation.status_code == 200
+
+    mock_send.reset_mock()
+    mock_answer.reset_mock()
+
+    if scenario == "expired_prep":
+        procedure.status = "prep_in_progress"
+        procedure.scheduled_at = at - timedelta(days=1)
+        procedure.save(update_fields=[
+            "status", "scheduled_at", "updated_at"
+        ])
+
+    elif scenario == "expired_attention":
+        procedure.status = "attention_needed"
+        procedure.scheduled_at = at - timedelta(days=1)
+        procedure.save(update_fields=[
+            "status", "scheduled_at", "updated_at"
+        ])
+
+    elif scenario == "ready_with_expired":
+
+        procedure.status = "prep_in_progress"
+        procedure.scheduled_at = at - timedelta(days=1)
+        procedure.save(update_fields=[
+            "status", "scheduled_at", "updated_at"
+        ])
+
+        upcoming = type(procedure)(
+            patient=patient,
+            protocol=procedure.protocol,
+            procedure_name="Synthetic upcoming procedure",
+            scheduled_at=at + timedelta(days=1),
+            status="ready",
+        )
+
+        type(procedure).objects.bulk_create([upcoming])
+
+        selected, status = select_upcoming_procedure(
+            patient, at=at
+        )
+
+        assert status == "selected"
+        assert selected.pk == upcoming.pk
+        assert selected.status == "ready"
+
+    elif scenario == "multiple_upcoming":
+
+        procedure.status = "scheduled"
+        procedure.scheduled_at = at + timedelta(days=1)
+        procedure.save(update_fields=[
+            "status", "scheduled_at", "updated_at"
+        ])
+
+        additional = type(procedure)(
+            patient=patient,
+            protocol=procedure.protocol,
+            procedure_name="Synthetic second procedure",
+            scheduled_at=at + timedelta(days=2),
+            status="scheduled",
+        )
+
+        type(procedure).objects.bulk_create([additional])
+
+        assert select_upcoming_procedure(
+            patient, at=at
+        ) == (None, "ambiguous")
+
+    elif scenario == "ambiguous_phone":
+
+        assert patient.phone_number in (phone, f"+{phone}")
+
+        duplicate = copy(patient)
+        duplicate._state = copy(patient._state)
+        duplicate.pk = None
+        duplicate._state.adding = True
+
+        duplicate.first_name = "Synthetic"
+        duplicate.last_name = "Duplicate"
+
+        duplicate.phone_number = (
+            phone
+            if patient.phone_number.startswith("+")
+            else f"+{phone}"
+        )
+
+        type(patient).objects.bulk_create([duplicate])
+
+        assert select_registered_patient(phone) == (
+            None, "ambiguous"
+        )
+
+    elif scenario == "analysis_failure":
+
+        procedure.status = "scheduled"
+        procedure.scheduled_at = at + timedelta(days=1)
+        procedure.save(update_fields=[
+            "status", "scheduled_at", "updated_at"
+        ])
+
+    payload = {
+        "id": f"selection-{scenario}-question",
+        "from": f"{phone}@c.us",
+        "body": "How should I prepare?",
+    }
+
+    if scenario == "analysis_failure":
+        with patch(
+            "notifications.views.analyze_patient_message",
+            side_effect=RuntimeError(
+                "Synthetic analysis failure"
+            ),
+        ):
+            response = post_event(
+                webhook_client,
+                "message.received",
+                payload,
+            )
+    else:
+        response = post_event(
+            webhook_client,
+            "message.received",
+            payload,
+        )
+
+    assert response.status_code == 200
+
+    if scenario == "ambiguous_phone":
+
+        assert response.json()["authorized"] is False
+        mock_answer.assert_not_called()
+        mock_send.assert_not_called()
+        return
+
+    assert response.json()["answered"] is True
+
+    if scenario == "ready_with_expired":
+
+        mock_answer.assert_called_once()
+        assert mock_answer.call_args.kwargs[
+            "protocol_id"
+        ] == upcoming.protocol_id
+
+        assert response.json()["needs_clinical_team"] is False
+
+    else:
+
+        mock_answer.assert_not_called()
+        assert response.json()["needs_clinical_team"] is True
+
+    mock_send.assert_called_once()
+
+    sent_message = mock_send.call_args.kwargs["text"]
+
+    if scenario in ("expired_prep", "expired_attention"):
+        assert "couldn't identify an upcoming procedure" in sent_message
+
+    elif scenario == "multiple_upcoming":
+        assert "More than one upcoming procedure" in sent_message
+
+    elif scenario == "analysis_failure":
+        assert "clinical team" in sent_message
+
+@pytest.mark.django_db
+@patch("notifications.views.answer_question")
+@patch("notifications.views.send_openwa_message")
+@patch("notifications.views.requests.get")
+def test_followup_context_isolated_after_procedure_switch(
+    mock_get,
+    mock_send,
+    mock_answer,
+    webhook_client,
+    setup_data,
+):
+    from datetime import timedelta
+    from django.utils import timezone
+
+    from notifications.models import (
+        WhatsAppConversationMessage,
+    )
+
+    procedure = setup_data["procedure"]
+    patient = procedure.patient
+
+    mock_get.return_value = Mock(status_code=200)
+    mock_get.return_value.json.return_value = {
+        "phone": "910000000001",
+    }
+
+    mock_answer.return_value = {
+        "answer": "Synthetic approved instruction.",
+        "sources": [],
+        "needs_clinical_team": False,
+    }
+
+    def receive(message_id, text):
+        return post_event(
+            webhook_client,
+            "message.received",
+            {
+                "id": message_id,
+                "from": "910000000001@c.us",
+                "body": text,
+            },
+        )
+
+    assert receive(
+        "scope-activation",
+        "TALK TO ASSISTANT",
+    ).status_code == 200
+
+    first = receive(
+        "scope-first",
+        "When should I stop eating?",
+    )
+
+    assert first.status_code == 200
+    mock_answer.assert_called_once()
+
+    assert WhatsAppConversationMessage.objects.filter(
+        procedure=procedure,
+        protocol_id_at_message=procedure.protocol_id,
+        role="patient",
+        content="When should I stop eating?",
+    ).exists()
+
+    procedure.status = "completed"
+    procedure.save(update_fields=["status", "updated_at"])
+
+    upcoming = type(procedure)(
+        patient=patient,
+        protocol=procedure.protocol,
+        procedure_name="Synthetic new appointment",
+        scheduled_at=timezone.now() + timedelta(days=2),
+        status="scheduled",
+    )
+
+    type(procedure).objects.bulk_create([upcoming])
+
+    mock_answer.reset_mock()
+    mock_send.reset_mock()
+
+    followup = receive(
+        "scope-ambiguous-followup",
+        "And when?",
+    )
+
+    assert followup.status_code == 200
+    assert followup.json()["needs_clinical_team"] is True
+
+    mock_answer.assert_not_called()
+    mock_send.assert_called_once()
+
+    assert WhatsAppConversationMessage.objects.filter(
+        procedure=upcoming,
+        role="patient",
+        content="And when?",
+    ).exists()
+
+    # Establish a new topic within the new procedure.
+    mock_answer.reset_mock()
+
+    response = receive(
+        "scope-new-question",
+        "When should I arrive?",
+    )
+
+    assert response.status_code == 200
+    mock_answer.assert_called_once()
+
+    response = receive(
+        "scope-new-followup",
+        "And when?",
+    )
+
+    assert response.status_code == 200
+    assert mock_answer.call_count == 2
+
+    resolved = mock_answer.call_args.args[0]
+
+    assert "When should I arrive?" in resolved
+    assert "When should I stop eating?" not in resolved
+
+    assert mock_answer.call_args.kwargs[
+        "protocol_id"
+    ] == upcoming.protocol_id

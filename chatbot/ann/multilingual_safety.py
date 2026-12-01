@@ -70,6 +70,60 @@ URGENT_RESPONSE = (
 )
 
 
+def is_mri_device_clearance_request(question):
+    """Identify requests for individual MRI device clearance."""
+
+    import re
+
+    if not isinstance(question, str):
+        return False
+
+    text = unicodedata.normalize(
+        "NFKC", question
+    ).casefold()
+
+    text = " ".join(text.split())
+
+    has_mri = bool(
+        re.search(r"\bmri\b|एम\s*आर\s*आई", text)
+    )
+
+    has_device = bool(
+        re.search(
+            r"\b(?:implants?|pacemakers?|defibrillators?|"
+            r"cochlear|neurostimulators?|surgical clips?|"
+            r"metal fragments?)\b"
+            r"|इम्प्लांट|इंप्लांट|पेसमेकर|कोक्लियर",
+            text,
+        )
+    )
+
+    if not has_mri or not has_device:
+        return False
+
+    decision_patterns = (
+        r"\b(?:can|may) i\s+(?:have|get|undergo|"
+        r"enter|go into|proceed with|do)\b",
+
+        r"\bis it safe (?:for me )?to\b",
+
+        r"\b(?:kara|karwa|kar|krawa)\s+"
+        r"(?:sakta|sakti|sakte)\b",
+
+        r"\b(?:safe|surakshit)\s+(?:hai|hoga)\b",
+
+        r"(?:करा|करवा|कर)\s*"
+        r"(?:सकता|सकती|सकते|सकूँ)",
+
+        r"सुरक्षित है|सुरक्षित होगा",
+    )
+
+    return any(
+        re.search(pattern, text)
+        for pattern in decision_patterns
+    )
+
+
 def multilingual_safety_response(question):
 
     if not isinstance(question, str):
@@ -97,7 +151,8 @@ def multilingual_safety_response(question):
         }
 
     clinical = (
-        any(
+        is_mri_device_clearance_request(normalized)
+        or any(
             term in normalized
             for term in HINDI_CLINICAL_TERMS
         )

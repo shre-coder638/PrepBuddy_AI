@@ -64,7 +64,7 @@ class RemoteANNBackendTests(SimpleTestCase):
         dependencies = {
             "request_remote_ann": deepcopy(ANSWER),
             "load_protocol_records": [deepcopy(RECORD)],
-            "authorize_evidence": True,
+            "authorize_stored_evidence": True,
             "assess_clarification": {"required": False},
             "is_preparation_overview": False,
         }
@@ -93,7 +93,7 @@ class RemoteANNBackendTests(SimpleTestCase):
         self.assertEqual(self.invoke(), ANSWER)
         self.load_protocol_records.assert_called_once_with(101)
 
-        self.authorize_evidence.assert_called_once_with(
+        self.authorize_stored_evidence.assert_called_once_with(
             QUESTION,
             RECORD,
             protocol_id=101,
@@ -132,7 +132,7 @@ class RemoteANNBackendTests(SimpleTestCase):
         self.assertEqual(self.invoke(), fallback())
 
     def test_unauthorized_evidence(self):
-        self.authorize_evidence.return_value = False
+        self.authorize_stored_evidence.return_value = False
 
         self.assertEqual(self.invoke(), fallback())
 

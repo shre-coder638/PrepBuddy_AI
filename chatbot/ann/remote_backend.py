@@ -98,6 +98,7 @@ def validate_grounded_response(
     communication_style,
     *,
     expected_records=None,
+    explanation_question=None,
 ):
     if not isinstance(result, dict):
         raise RemoteANNError("Invalid response object.")
@@ -198,6 +199,38 @@ def validate_grounded_response(
         )
 
     # Return locally reconstructed content.
+    # Focus an explanation only after full remote evidence validation.
+    if explanation_question is not None:
+        from .reviewed_explanations import (
+            resolve_reviewed_explanation,
+        )
+
+        resolved = resolve_reviewed_explanation(
+            explanation_question,
+            records,
+            protocol_id=protocol_id,
+        )
+
+        reason = (
+            "Arrive at the time specified by your radiology "
+            "department, which may be earlier than the scan "
+            "time if extra preparation is needed."
+        )
+
+        if (
+            resolved == question
+            and resolved == f"Repeat {record['step']}"
+            and reason in record["instruction"]
+        ):
+            expected = {
+                **expected,
+                "answer": apply_communication_style(
+                    f"Stored instruction - {record['step']}: "
+                    f"{reason}",
+                    communication_style,
+                ),
+            }
+
     return expected
 
 
@@ -297,11 +330,36 @@ def answer_remote_ann(
             if "non-clinical" in name or "qa - " in name:
                 return fallback()
 
+            from .topic_navigation import (
+                is_topic_navigation_request,
+                build_topic_navigation,
+            )
+
+            if is_topic_navigation_request(question):
+                return build_topic_navigation(
+                    records,
+                    protocol_id=protocol_id,
+                ) or fallback()
+
             from .preview_questions import normalize_preview_question
 
-            lookup_question = normalize_preview_question(
+            from .reviewed_explanations import (
+                resolve_reviewed_explanation,
+            )
+
+            explanation_lookup = resolve_reviewed_explanation(
                 question,
                 records,
+                protocol_id=protocol_id,
+            )
+
+            lookup_question = (
+                explanation_lookup
+                if explanation_lookup is not None
+                else normalize_preview_question(
+                    question,
+                    records,
+                )
             )
 
             request_arguments = validate_payload({
@@ -316,13 +374,34 @@ def answer_remote_ann(
                 **request_arguments,
             )
 
-            return validate_grounded_response(
+            validated = validate_grounded_response(
                 result,
                 lookup_question,
                 protocol_id,
                 communication_style,
                 expected_records=records,
+                explanation_question=(
+                    question if explanation_lookup is not None else None
+                ),
             )
+
+            if (
+                validated == fallback()
+                and build_topic_navigation(
+                    records,
+                    protocol_id=protocol_id,
+                ) is not None
+            ):
+                validated = {
+                    **validated,
+                    "answer": (
+                        validated["answer"]
+                        + "\n\nYou can also reply Preparation topics "
+                        "to browse your assigned instructions."
+                    ),
+                }
+
+            return validated
 
         # Explicit legacy configuration remains supported
         # during migration. A failed v2 request never uses v1.

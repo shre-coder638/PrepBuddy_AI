@@ -19,6 +19,10 @@ from reminders.models import Reminder
 from django.utils.timezone import now
 from django.db import transaction, IntegrityError
 from procedures.models import Procedure
+from .assistant_selection import (
+    select_registered_patient,
+    select_upcoming_procedure,
+)
 from chatbot.conversation import (
     save_conversation_message,
     get_recent_conversation,
@@ -520,12 +524,19 @@ def openwa_webhook(request):
                 })
 
         # Only registered patients may interact with PrepBuddy.
-        patient = Patient.objects.filter(
-            phone_number__in=[
-                phone_number,
-                f"+{phone_number}",
-            ]
-        ).first()
+        patient, identity_status = select_registered_patient(
+            phone_number
+        )
+
+        if identity_status == "ambiguous":
+            logger.warning(
+                "Ignored inbound message with ambiguous patient identity."
+            )
+            mark_whatsapp_message_processed(message_record)
+            return JsonResponse({
+                "received": True,
+                "authorized": False,
+            })
 
         if patient is None:
             logger.warning("Ignored an inbound message from an unregistered sender.")
@@ -670,14 +681,27 @@ def openwa_webhook(request):
                     "assistant_activated": False,
                 })
 
-            # Load prior messages before saving the current question.
-            history = get_recent_conversation(session)
+            # Establish the procedure scope before loading history.
+            procedure, procedure_status = (
+                select_upcoming_procedure(patient)
+            )
+
+            # Missing or ambiguous procedures cannot reuse old context.
+            history = (
+                get_recent_conversation(
+                    session,
+                    procedure=procedure,
+                )
+                if procedure is not None
+                else []
+            )
 
             # Save the incoming question for this activated session.
             patient_message = save_conversation_message(
                 session=session,
                 role="patient",
                 content=message,
+                procedure=procedure,
             )
 
             # Tone/intent analysis is best-effort and must never interrupt
@@ -701,9 +725,12 @@ def openwa_webhook(request):
                     or getattr(analysis_record, "intent", "") == "clinical_concern"
                 )
             except Exception:
-                logger.exception(
-                    "Patient message analysis failed; continuing with normal "
-                    "PrepBuddy response."
+                communication_style = "neutral"
+                requires_human = True
+
+                logger.warning(
+                    "Patient message analysis failed; "
+                    "clinical review required."
                 )
 
             normalized_for_help = " ".join(
@@ -732,33 +759,6 @@ def openwa_webhook(request):
 
             reply_send_started = False
             try:
-                procedure = (
-                    Procedure.objects
-                    .filter(
-                        patient=patient,
-                        status__in=[
-                            "prep_in_progress",
-                            "attention_needed",
-                        ],
-                    )
-                    .select_related("protocol")
-                    .order_by("scheduled_at")
-                    .first()
-                )
-
-                if procedure is None:
-                    procedure = (
-                        Procedure.objects
-                        .filter(
-                            patient=patient,
-                            status="scheduled",
-                            scheduled_at__gte=timezone.now(),
-                        )
-                        .select_related("protocol")
-                        .order_by("scheduled_at")
-                        .first()
-                    )
-
                 escalation = safety_response(
                     message,
                     requires_human=requires_human,
@@ -781,6 +781,20 @@ def openwa_webhook(request):
 
                 if escalation is not None:
                     result = escalation
+                elif (
+                    procedure_status == "ambiguous"
+                    and not is_general_help
+                ):
+                    result = {
+                        "answer": (
+                            "More than one upcoming procedure is linked "
+                            "to your patient record. Please contact your "
+                            "care team to confirm which preparation "
+                            "instructions apply to you."
+                        ),
+                        "sources": [],
+                        "needs_clinical_team": True,
+                    }
                 elif procedure is None and not is_general_help:
                     result = {
                         "answer": (    "I couldn't identify an upcoming procedure linked to your "    "patient record. Please contact your care team to confirm "    "your procedure details before relying on preparation advice."),
@@ -866,6 +880,7 @@ def openwa_webhook(request):
                         session=session,
                         role="assistant",
                         content=answer,
+                        procedure=procedure,
                     )
                 except Exception as history_error:
                     # A history-write failure should not cause a second reply to be sent.
