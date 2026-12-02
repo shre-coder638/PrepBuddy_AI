@@ -3276,7 +3276,13 @@ export default function App() {
               <Menu size={21} />
             </button>
             <div className="hidden text-sm font-medium text-slate-400 sm:block">
-              Thursday, 08 October 2026
+              {new Date().toLocaleDateString("en-GB", {
+                weekday: "long",
+                day: "2-digit",
+                month: "long",
+                year: "numeric",
+                timeZone: "Asia/Kolkata",
+              })}
             </div>
           </div>
 

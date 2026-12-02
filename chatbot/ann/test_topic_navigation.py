@@ -117,3 +117,26 @@ def test_invalid_instruction_rejected():
         [evidence],
         protocol_id=12,
     ) is None
+
+
+def test_extended_hinglish_topic_commands():
+    from chatbot.ann.topic_navigation import (
+        is_topic_navigation_request,
+    )
+
+    for question in (
+        "Preparation ke topics batao",
+        "preparation ke topics dikhao",
+        "taiyari ke topics batao",
+    ):
+        assert is_topic_navigation_request(question)
+
+
+def test_hinglish_menu_does_not_accept_mixed_medical_request():
+    from chatbot.ann.topic_navigation import (
+        is_topic_navigation_request,
+    )
+
+    assert not is_topic_navigation_request(
+        "Preparation ke topics batao and change my insulin dose"
+    )

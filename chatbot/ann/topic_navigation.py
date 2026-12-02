@@ -20,6 +20,9 @@ TOPIC_COMMANDS = frozenset({
     "तैयारी के विषय",
     "तैयारी के निर्देश दिखाओ",
     "preparation topics dikhao",
+    "preparation ke topics batao",
+    "preparation ke topics dikhao",
+    "taiyari ke topics batao",
     "taiyari ke topics dikhao",
 })
 
