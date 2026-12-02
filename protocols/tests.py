@@ -1,6 +1,7 @@
 
 import json
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
@@ -10,6 +11,27 @@ from .models import PrepProtocol, PrepStep
 class ProtocolAPITests(TestCase):
     def setUp(self):
         self.url = reverse("protocol-list")
+
+        User = get_user_model()
+
+        self.user = User.objects.create_user(
+            username="protocol-test-staff",
+            password="synthetic-test-password",
+        )
+
+        StaffProfile = User._meta.get_field(
+            "staff_profile"
+        ).related_model
+
+        StaffProfile.objects.update_or_create(
+            user=self.user,
+            defaults={
+                "role": "clinic_staff",
+                "phone_number": "0000000000",
+            },
+        )
+
+        self.client.force_login(self.user)
 
     def test_get_returns_protocols_and_steps(self):
         protocol = PrepProtocol.objects.create(

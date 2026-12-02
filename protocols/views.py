@@ -4,6 +4,7 @@ import json
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
+from accounts.permissions import get_authorized_staff_profile
 from reminders.models import Reminder
 from .models import PrepProtocol, PrepStep
 
@@ -34,6 +35,14 @@ def protocol_to_dict(protocol):
 
 @require_http_methods(["GET", "POST", "DELETE"])
 def protocol_list(request):
+    if request.method in {"GET", "POST"}:
+        if get_authorized_staff_profile(request.user) is None:
+            status = 401 if not request.user.is_authenticated else 403
+            return JsonResponse(
+                {"error": "You are not authorized to access preparation protocols."},
+                status=status,
+            )
+
     
     if request.method == "DELETE":
         if not request.user.is_authenticated:

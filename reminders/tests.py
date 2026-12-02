@@ -79,6 +79,29 @@ class ConfirmReminderTests(ReminderTokenTests):
     def setUp(self):
         super().setUp()
 
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+
+        self.staff_user = User.objects.create_user(
+            username="reminder-confirmation-staff",
+            password="synthetic-test-password",
+        )
+
+        StaffProfile = User._meta.get_field(
+            "staff_profile"
+        ).related_model
+
+        StaffProfile.objects.update_or_create(
+            user=self.staff_user,
+            defaults={
+                "role": "clinic_staff",
+                "phone_number": "0000000000",
+            },
+        )
+
+        self.client.force_login(self.staff_user)
+
         self.reminder = Reminder.objects.create(
             procedure=self.procedure,
             prep_step=self.step,
@@ -176,6 +199,36 @@ class ConfirmReminderTests(ReminderTokenTests):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.reminder.status, "confirmed")
         self.assertIsNotNone(self.reminder.confirmed_at)
+
+
+    def test_anonymous_user_cannot_use_valid_token(self):
+        self.client.logout()
+
+        response = self.client.post(self.url)
+
+        self.reminder.refresh_from_db()
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.reminder.status, "sent")
+        self.assertIsNone(self.reminder.confirmed_at)
+
+    def test_nonstaff_user_cannot_use_valid_token(self):
+        from django.contrib.auth import get_user_model
+
+        user = get_user_model().objects.create_user(
+            username="unauthorized-confirmation-user",
+            password="synthetic-test-password",
+        )
+
+        self.client.force_login(user)
+
+        response = self.client.post(self.url)
+
+        self.reminder.refresh_from_db()
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.reminder.status, "sent")
+        self.assertIsNone(self.reminder.confirmed_at)
 
 
 class ProcedureStatusSyncTests(ReminderTokenTests):

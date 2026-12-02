@@ -12,14 +12,12 @@ import json
 from django.db import transaction
 from django.utils.dateparse import parse_datetime
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from patients.models import Patient
 from protocols.models import PrepProtocol
 from reminders.services import generate_reminders_for_procedure
 
-@csrf_exempt
 @require_http_methods(["GET", "POST"])
 def procedures_list(request):
     if request.method == "POST":
@@ -116,6 +114,13 @@ def delete_procedure_api(request, procedure_id):
 
 @require_GET
 def procedure_timeline(request, procedure_id):
+    if get_authorized_staff_profile(request.user) is None:
+        status = 401 if not request.user.is_authenticated else 403
+        return JsonResponse(
+            {"error": "You are not authorized to view procedure timelines."},
+            status=status,
+        )
+
     procedure = get_object_or_404(
         Procedure.objects.select_related("patient", "protocol"),
         id=procedure_id,
@@ -181,10 +186,16 @@ def procedure_timeline(request, procedure_id):
         "timeline": timeline,
     })
 
-@csrf_exempt
 @require_http_methods(["POST"])
 def create_procedure(request):
     """Create a procedure and its reminders without sending messages."""
+    if get_authorized_staff_profile(request.user) is None:
+        status = 401 if not request.user.is_authenticated else 403
+        return JsonResponse(
+            {"error": "You are not authorized to create procedures."},
+            status=status,
+        )
+
     try:
         data = json.loads(request.body or b"{}")
     except (json.JSONDecodeError, UnicodeDecodeError):

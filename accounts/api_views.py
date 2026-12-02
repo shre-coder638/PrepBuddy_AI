@@ -1,21 +1,26 @@
 
 import json
 
-from django.contrib.auth import get_user_model
+from accounts.permissions import get_authorized_staff_profile
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import ensure_csrf_cookie
 from .models import DoctorProfile
 
-from django.contrib.auth.decorators import login_required
 
 from .models import DoctorProfile
 
 
-@login_required
 @ensure_csrf_cookie
 @require_http_methods(["GET", "PUT"])
 def doctor_profile_api(request):
+    if get_authorized_staff_profile(request.user) is None:
+        status = 401 if not request.user.is_authenticated else 403
+        return JsonResponse(
+            {"error": "You are not authorized to access this profile."},
+            status=status,
+        )
+
     user = request.user
     staff_profile = getattr(user, "staff_profile", None)
     phone_number = staff_profile.phone_number if staff_profile else ""
@@ -82,14 +87,14 @@ from .models import UserSettings
 
 @require_http_methods(["GET", "PUT"])
 def user_settings_api(request):
-    User = get_user_model()
-    user = User.objects.order_by("id").first()
-
-    if user is None:
+    if get_authorized_staff_profile(request.user) is None:
+        status = 401 if not request.user.is_authenticated else 403
         return JsonResponse(
-            {"error": "No Django user exists. Create a user first."},
-            status=404,
+            {"error": "You are not authorized to access settings."},
+            status=status,
         )
+
+    user = request.user
 
     settings_obj, _ = UserSettings.objects.get_or_create(user=user)
 

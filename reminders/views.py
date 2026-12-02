@@ -1,3 +1,4 @@
+from accounts.permissions import get_authorized_staff_profile
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -61,7 +62,15 @@ def sync_procedure_status(procedure):
 
 
 @api_view(["POST"])
+@authentication_classes([SessionAuthentication])
+@permission_classes([IsAuthenticated])
 def confirm_reminder(request, token):
+    if get_authorized_staff_profile(request.user) is None:
+        return Response(
+            {"error": "You are not authorized to confirm reminders."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
     with transaction.atomic():
         reminder = get_object_or_404(
             Reminder.objects.select_for_update(),

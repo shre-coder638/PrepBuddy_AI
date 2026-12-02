@@ -5,6 +5,7 @@ from django.db import IntegrityError, transaction
 from django.core.validators import validate_email
 from django.core.exceptions import ValidationError
 
+from accounts.permissions import get_authorized_staff_profile
 from .models import Patient
 
 
@@ -29,6 +30,13 @@ def patient_to_dict(patient):
 
 @require_http_methods(["GET", "POST"])
 def patients_list(request):
+    if get_authorized_staff_profile(request.user) is None:
+        status = 401 if not request.user.is_authenticated else 403
+        return JsonResponse(
+            {"error": "You are not authorized to access patient records."},
+            status=status,
+        )
+
     if request.method == "GET":
         patients = Patient.objects.all().order_by(
             "first_name", "last_name"
