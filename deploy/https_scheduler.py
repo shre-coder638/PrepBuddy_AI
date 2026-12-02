@@ -87,6 +87,7 @@ def run_tick(session, token):
                 "heartbeat-only",
                 "reconciliation",
                 "reconciliation-and-delivery",
+                "targeted-demo-reminder",
             )
         ):
             raise SchedulerError(

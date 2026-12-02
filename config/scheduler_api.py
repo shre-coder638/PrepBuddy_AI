@@ -106,6 +106,15 @@ def scheduler_tick(request):
 
         if getattr(
             settings,
+            "HTTPS_SCHEDULER_DEMO_REMINDER_ID",
+            "",
+        ):
+            from .scheduler_execution import run_demo_reminder_tick
+
+            return scheduler_response(run_demo_reminder_tick())
+
+        if getattr(
+            settings,
             "HTTPS_SCHEDULER_DELIVERY_ENABLED",
             False,
         ):

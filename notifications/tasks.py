@@ -31,7 +31,7 @@ RETRY_DELAYS_MINUTES = {
     2: 15,
 }
 
-def _claim_reminder(reminder_id, now):
+def _claim_reminder(reminder_id, now, *, scope=None):
     """Atomically claim one eligible pending reminder."""
     with transaction.atomic():
 
@@ -42,6 +42,7 @@ def _claim_reminder(reminder_id, now):
                 scheduled_at__lte=now,
                 delivery_attempts__lt=MAX_DELIVERY_ATTEMPTS,
                 procedure__scheduled_at__gt=now,
+                **(scope or {}),
             )
             .exclude(
                 procedure__status__in=[
@@ -90,7 +91,9 @@ def _update_claimed_reminder(reminder, **updates):
 
 
 @shared_task
-def process_due_reminders(*, batch_size=None):
+def process_due_reminders(
+    *, batch_size=None, demo_reminder_id=None
+):
 
     if (
         getattr(settings, "STAGING_MODE", False)
@@ -110,6 +113,16 @@ def process_due_reminders(*, batch_size=None):
         return
 
     now = timezone.now()
+
+    demo_scope = None
+
+    if demo_reminder_id is not None:
+        from .demo_reminder import get_demo_reminder_scope
+
+        if batch_size != 1:
+            raise PermissionError("Demo requires a single reminder.")
+
+        demo_scope = get_demo_reminder_scope(demo_reminder_id)
 
     stale_cutoff = now - timedelta(hours=2)
 
@@ -132,19 +145,39 @@ def process_due_reminders(*, batch_size=None):
         .values_list("id", flat=True)
     )
 
+    if demo_scope is not None:
+        due_query = due_query.filter(
+            pk=demo_reminder_id,
+            **demo_scope,
+        )
+
     if batch_size is not None:
         due_query = due_query[:batch_size]
 
     due_ids = list(due_query)
 
     for reminder_id in due_ids:
-        reminder = _claim_reminder(reminder_id, timezone.now())
+        if demo_scope is None:
+            reminder = _claim_reminder(reminder_id, timezone.now())
+        else:
+            reminder = _claim_reminder(
+                reminder_id,
+                timezone.now(),
+                scope=demo_scope,
+            )
 
         # Another worker may already have claimed or changed it.
         if reminder is None:
             continue
 
         try:
+            if demo_scope is not None:
+                from .demo_reminder import validate_claimed_demo_reminder
+
+                validate_claimed_demo_reminder(
+                    reminder, demo_reminder_id, demo_scope
+                )
+
             result = send_reminder(reminder)
 
             if isinstance(result, dict) and result:

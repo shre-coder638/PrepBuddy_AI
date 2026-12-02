@@ -127,3 +127,64 @@ def run_delivery_tick():
         except Exception:
             connection.close()
             raise
+
+
+def run_demo_reminder_tick():
+    """Deliver only the configured synthetic reminder."""
+
+    from notifications.demo_reminder import (
+        configured_demo_reminder_id,
+    )
+    from notifications.tasks import process_due_reminders
+
+    reminder_id = configured_demo_reminder_id()
+
+    if connection.vendor != "postgresql":
+        raise RuntimeError("Scheduler requires PostgreSQL.")
+
+    if connection.in_atomic_block or not connection.get_autocommit():
+        raise RuntimeError("Unexpected outer transaction.")
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_try_advisory_lock(%s)",
+                [SCHEDULER_LOCK_ID],
+            )
+            acquired = cursor.fetchone()[0]
+
+    except Exception:
+        connection.close()
+        raise
+
+    if not acquired:
+        return {
+            "status": "busy",
+            "mode": "targeted-demo-reminder",
+        }
+
+    try:
+        process_due_reminders.run(
+            batch_size=1,
+            demo_reminder_id=reminder_id,
+        )
+
+        return {
+            "status": "ok",
+            "mode": "targeted-demo-reminder",
+        }
+
+    finally:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_unlock(%s)",
+                    [SCHEDULER_LOCK_ID],
+                )
+
+                if cursor.fetchone()[0] is not True:
+                    raise RuntimeError("Scheduler lock lost.")
+
+        except Exception:
+            connection.close()
+            raise
