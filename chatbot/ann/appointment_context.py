@@ -41,6 +41,10 @@ def strip_appointment_context(question, *, protocol_id):
     patterns = (
         rf"i have (?:a|an) {procedure} (?:booked|scheduled)",
         rf"my {procedure} is (?:booked|scheduled)",
+        rf"my {procedure} is coming up",
+        rf"i['\u2019]m getting ready for my {procedure}",
+        rf"i['\u2019]m trying to get ready for my {procedure}",
+        rf"i['\u2019]m (?:a little )?nervous about my {procedure}",
         rf"i have an appointment for (?:a |an )?{procedure}",
         rf"mera {procedure} (?:booked|scheduled) hai",
         rf"meri {procedure} appointment (?:booked|scheduled) hai",

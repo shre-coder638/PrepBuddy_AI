@@ -32,6 +32,7 @@ def answer_configured_ann(
     history=None,
     *,
     corpus_records=None,
+    include_ranked_step_ids=False,
 ):
 
     if getattr(settings, "CHATBOT_BACKEND", "rag") != "ann":
@@ -114,6 +115,40 @@ def answer_configured_ann(
             # Telemetry failure must not change the answer.
             logger.warning(
                 "ANN experience recording failed: %s",
+                type(exc).__name__,
+            )
+
+    if (
+        include_ranked_step_ids is True
+        and corpus_records is not None
+        and trace.get("outcome") == "abstention"
+        and trace.get("guidance_eligible") is True
+        and result == fallback()
+    ):
+        try:
+            from .topic_navigation import (
+                build_ranked_topic_navigation,
+            )
+
+            ranked = trace["retrieved_step_ids"][:3]
+
+            suggestion = build_ranked_topic_navigation(
+                question,
+                corpus_records,
+                ranked,
+                protocol_id=protocol_id,
+                requires_human=requires_human,
+            )
+
+            if suggestion is not None:
+                result = {
+                    **result,
+                    "ranked_step_ids": ranked,
+                }
+
+        except Exception as exc:
+            logger.warning(
+                "Ranked guidance unavailable: %s",
                 type(exc).__name__,
             )
 

@@ -53,6 +53,25 @@ HINGLISH_URGENT_PATTERN = re.compile(
 )
 
 
+# Conservative English emergency recognition.
+# Conditional emergency guidance is not a medical diagnosis.
+
+ENGLISH_URGENT_PATTERN = re.compile(
+    r"\b(?:"
+    r"chest pain|"
+    r"chest pressure|"
+    r"difficulty breathing|"
+    r"trouble breathing|"
+    r"shortness of breath|"
+    r"struggling to breathe|"
+    r"cannot breathe|"
+    r"can['\u2019]t breathe|"
+    r"unable to breathe|"
+    r"severe breathing difficulty"
+    r")\b"
+)
+
+
 CLINICAL_RESPONSE = (
     "Your question may require individual medical guidance. "
     "Please contact your clinical team before changing your "
@@ -136,7 +155,8 @@ def multilingual_safety_response(question):
     normalized = " ".join(normalized.split())
 
     urgent = (
-        any(
+        ENGLISH_URGENT_PATTERN.search(normalized)
+        or any(
             term in normalized
             for term in HINDI_URGENT_TERMS
         )

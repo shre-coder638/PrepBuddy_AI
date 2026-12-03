@@ -82,11 +82,86 @@ def reviewed_retrieval_query(question, *, protocol_id):
     return next(iter(matches))
 
 
+# Romanized Hindi vocabulary used only for retrieval.
+# These expressions do not authorize preparation advice.
+
+HINGLISH_TIMING = re.compile(
+    r"\b(?:kab|kitne baje|kis waqt|kitni der|kab tak)\b"
+)
+
+HINGLISH_FOOD = re.compile(
+    r"\b(?:khana|khaana|khane|khaane|"
+    r"kha|khaa|bhojan)\b"
+)
+
+HINGLISH_DRINK = re.compile(
+    r"\b(?:pani|paani|peena|pina|"
+    r"pee|pi|peene|pine)\b"
+)
+
+HINGLISH_CUTOFF = re.compile(
+    r"\b(?:band|rok|tak|pehle)\b"
+)
+
+
+def normalize_hinglish_retrieval(question, *, protocol_id):
+    """Translate bounded preparation concepts for retrieval only."""
+
+    if not isinstance(question, str) or not question.strip():
+        return None
+
+    if type(protocol_id) is not int:
+        return None
+
+    if protocol_id not in (11, 12):
+        return None
+
+    normalized = normalize_question(question)
+
+    if not HINGLISH_TIMING.search(normalized):
+        return None
+
+    if not HINGLISH_CUTOFF.search(normalized):
+        return None
+
+    food = bool(HINGLISH_FOOD.search(normalized))
+    drink = bool(HINGLISH_DRINK.search(normalized))
+
+    if not food and not drink:
+        return None
+
+    # Do not normalize a question mentioning another procedure.
+    from .entity_extractor import extract_entities
+
+    candidates = extract_entities(question)["procedure_candidates"]
+
+    if any(pid != protocol_id for pid in candidates):
+        return None
+
+    # These are search concepts, not patient-facing instructions.
+    if protocol_id == 12:
+        return (
+            "CT scan preparation: specific food and drink "
+            "instructions, fasting requirements, when to stop "
+            "eating or drinking, whether water is permitted."
+        )
+
+    return (
+        "Colonoscopy preparation: procedure-day eating "
+        "and drinking cutoff, when to stop solid food "
+        "and drinks, water and clear liquids."
+    )
+
+
 def build_retrieval_query(question, *, protocol_id):
-    """Preserve the original query when normalization is uncertain."""
+    """Normalize retrieval without changing evidence authorization."""
 
     return (
         reviewed_retrieval_query(
+            question,
+            protocol_id=protocol_id,
+        )
+        or normalize_hinglish_retrieval(
             question,
             protocol_id=protocol_id,
         )

@@ -56,6 +56,8 @@ def answer_with_ann(
         retrieved_step_ids=[],
     )
 
+    trace.pop("guidance_eligible", None)
+
     if not isinstance(question, str) or not question.strip():
         return _fallback()
 
@@ -219,6 +221,7 @@ def answer_with_ann(
         ]
 
         if not authorized:
+            trace["guidance_eligible"] = True
             return _fallback()
 
         # Do not select arbitrarily between multiple matching

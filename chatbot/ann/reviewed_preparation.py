@@ -182,6 +182,13 @@ REVIEWED_TOPICS.update({
 })
 
 
+from .conversational_preparation import CONVERSATIONAL_PATTERNS
+
+
+for _scope, _patterns in CONVERSATIONAL_PATTERNS.items():
+    REVIEWED_TOPICS[_scope]["patterns"] += _patterns
+
+
 def authorize_reviewed_preparation(
     question,
     record,

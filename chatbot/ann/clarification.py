@@ -30,7 +30,8 @@ OBJECT_MENTION_PATTERNS = (
     r"\b(?:earrings?|jewellery|jewelry|necklace|watch|ring|"
     r"bracelet|patch|hearing aids?|implant|pacemaker|"
     r"metal|device|clothing|belt|keys|phone|"
-    r"earphones?|headphones?|chain|pendant)\b",
+    r"earphones?|headphones?|chain|pendant|"
+    r"lotion|oil|talcum powder)\b",
 )
 
 HINDI_OBJECT_TERMS = (

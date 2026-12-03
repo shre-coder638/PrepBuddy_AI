@@ -174,4 +174,5 @@ def invoke_scoped_ann(*, protocol_records, **arguments):
     return answer_configured_ann(
         **arguments,
         corpus_records=corpus,
+        include_ranked_step_ids=True,
     )

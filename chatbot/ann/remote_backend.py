@@ -389,6 +389,49 @@ def answer_remote_ann(
                 ),
             )
 
+            # Treat remote ranking metadata as untrusted.
+            # Never display remotely generated suggestion text.
+            if (
+                validated == fallback()
+                and lookup_question == question
+                and explanation_lookup is None
+                and isinstance(result, dict)
+                and set(result) == {
+                    "answer",
+                    "sources",
+                    "needs_clinical_team",
+                    "ranked_step_ids",
+                }
+                and result["answer"] == fallback()["answer"]
+                and result["sources"] == []
+                and result["needs_clinical_team"] is True
+                and isinstance(result["ranked_step_ids"], list)
+            ):
+                from .topic_navigation import (
+                    build_ranked_topic_navigation,
+                )
+
+                current_records = validate_protocol_records(
+                    load_protocol_records(protocol_id),
+                    protocol_id,
+                )
+
+                # Reject suggestions if the protocol changed
+                # while remote inference was running.
+                if not same_payload(current_records, records):
+                    return fallback()
+
+                suggestion = build_ranked_topic_navigation(
+                    question,
+                    current_records,
+                    result["ranked_step_ids"],
+                    protocol_id=protocol_id,
+                    requires_human=requires_human,
+                )
+
+                if suggestion is not None:
+                    return suggestion
+
             if (
                 validated == fallback()
                 and build_topic_navigation(

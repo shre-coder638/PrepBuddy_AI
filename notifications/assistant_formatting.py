@@ -21,6 +21,49 @@ def message_units(text):
     return len(text.encode("utf-16-le")) // 2
 
 
+def format_reviewed_instruction(instruction, source):
+    """Improve readability only for exact reviewed evidence."""
+
+    from chatbot.ann.reviewed_preparation import REVIEWED_TOPICS
+
+    pid = source.get("protocol_id")
+    sid = source.get("step_id")
+
+    if type(pid) is not int or type(sid) is not int:
+        return instruction
+
+    topic = REVIEWED_TOPICS.get((pid, sid))
+
+    if topic is None:
+        return instruction
+
+    if (
+        source.get("step") != topic["title"]
+        or instruction != topic["instruction"]
+    ):
+        return instruction
+
+    # Only change whitespace within verified instructions.
+    import re
+
+    sentences = re.split(r"(?<=[.!?]) +", instruction)
+
+    if len(sentences) < 4:
+        return instruction
+
+    paragraphs = [
+        " ".join(sentences[i:i + 2])
+        for i in range(0, len(sentences), 2)
+    ]
+
+    formatted = "\n\n".join(paragraphs)
+
+    if formatted.split() != instruction.split():
+        return instruction
+
+    return formatted
+
+
 def humanize_grounded_reply(answer, sources, needs_clinical_team):
     """Improve presentation without rewriting approved instructions."""
 
@@ -43,7 +86,10 @@ def humanize_grounded_reply(answer, sources, needs_clinical_team):
     marker = f"Stored instruction - {step}: "
 
     if answer.startswith(marker):
-        instruction = answer[len(marker):]
+        instruction = format_reviewed_instruction(
+            answer[len(marker):],
+            source,
+        )
 
         return (
             "Here's what your preparation instructions say:"
@@ -57,9 +103,26 @@ def humanize_grounded_reply(answer, sources, needs_clinical_team):
         framed_marker = f"{prefix}\n\n{marker}"
 
         if answer.startswith(framed_marker):
-            instruction = answer[len(framed_marker):]
+            instruction = format_reviewed_instruction(
+                answer[len(framed_marker):],
+                source,
+            )
 
-            return f"{prefix}\n\n{step}\n\n{instruction}"
+            display_prefix = prefix
+
+            if prefix == COMMUNICATION_PREFIXES["confused"]:
+                display_prefix = (
+                    "I understand these instructions can be confusing. "
+                    "Here is what your preparation instructions say."
+                )
+
+            elif prefix == COMMUNICATION_PREFIXES["anxious"]:
+                display_prefix = (
+                    "It's understandable to feel worried. "
+                    "I can help you review your preparation instructions."
+                )
+
+            return f"{display_prefix}\n\n{step}\n\n{instruction}"
 
     return answer
 
