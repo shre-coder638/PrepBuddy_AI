@@ -111,6 +111,24 @@ def _select_demo_reminder_scope(*, automatic):
     procedure, status = select_upcoming_procedure(patient)
 
     if (
+        automatic
+        and status == "selected"
+        and getattr(
+            settings,
+            "HTTPS_SCHEDULER_PRESENTATION_ENABLED",
+            False,
+        )
+        and procedure.protocol_id != DEMO_PROTOCOL_ID
+    ):
+        from .presentation_reminders import (
+            get_presentation_reminder_scope,
+        )
+
+        return get_presentation_reminder_scope(
+            procedure, patient, phone
+        )
+
+    if (
         status != "selected"
         or procedure.protocol_id != DEMO_PROTOCOL_ID
         or procedure.procedure_name != DEMO_PROCEDURE_NAME
@@ -146,6 +164,21 @@ def validate_claimed_demo_reminder(
             raise PermissionError(
                 "Automatic demo procedure scope changed."
             )
+
+        if "pk__in" in current_scope:
+            from .presentation_reminders import (
+                validate_claimed_presentation_reminder,
+            )
+
+            if reminder.pk != reminder_id:
+                raise PermissionError(
+                    "Presentation reminder identity mismatch."
+                )
+
+            validate_claimed_presentation_reminder(
+                reminder, current_scope
+            )
+            return
 
         authorized_id = reminder_id
     else:

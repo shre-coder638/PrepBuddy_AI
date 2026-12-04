@@ -40,6 +40,88 @@ from .models import (
 
 logger = logging.getLogger(__name__)
 
+
+def handle_presentation_done(
+    patient, reminder_id, message_record, sender
+):
+    from .presentation_reminders import (
+        confirm_presentation_message,
+    )
+
+    from .demo_reminder import validate_automatic_demo_mode
+
+    reminder = None
+
+    if getattr(
+        settings,
+        "HTTPS_SCHEDULER_PRESENTATION_ENABLED",
+        False,
+    ):
+        try:
+            validate_automatic_demo_mode()
+        except PermissionError:
+            pass
+        else:
+            approved_phone = getattr(
+                settings, "DEMO_ALLOWED_PHONE", ""
+            )
+
+            approved_patient, selection = (
+                select_registered_patient(approved_phone)
+            )
+
+            if (
+                selection == "selected"
+                and approved_patient.pk == patient.pk
+            ):
+                reminder = confirm_presentation_message(
+                    patient,
+                    reminder_id,
+                    message_record,
+                )
+
+    if reminder is None:
+        mark_whatsapp_message_processed(message_record)
+
+        return JsonResponse({
+            "received": True,
+            "confirmed": False,
+            "message": "No eligible presentation reminder found",
+        })
+
+    try:
+        send_openwa_message(
+            chat_id=sender,
+            text=(
+                f"Demonstration step P{reminder.pk} confirmed. "
+                "No medical preparation has been verified."
+            ),
+            dedupe_key=(
+                f"inbound:{message_record.message_id}:done_ack"
+            ),
+            purpose="done_ack",
+        )
+    except Exception:
+        release_whatsapp_message_claim(message_record)
+
+        return JsonResponse({
+            "received": True,
+            "confirmed": True,
+            "reminder_id": reminder.pk,
+            "acknowledgement_sent": False,
+        }, status=500)
+
+    mark_whatsapp_message_processed(message_record)
+
+    return JsonResponse({
+        "received": True,
+        "confirmed": True,
+        "reminder_id": reminder.pk,
+        "acknowledgement_sent": True,
+        "presentation": True,
+    })
+
+
 def mark_whatsapp_message_processed(message_record):
     if message_record is None or message_record.processing_started_at is None:
         return False
@@ -547,10 +629,45 @@ def openwa_webhook(request):
                 "message": "Sender is not a registered patient",
             })
 
+        from .presentation_reminders import (
+            parse_presentation_confirmation,
+            is_reserved_presentation_reminder,
+        )
+
+        presentation_reference = (
+            parse_presentation_confirmation(normalized_message)
+        )
+
+        if presentation_reference is not None:
+            return handle_presentation_done(
+                patient,
+                presentation_reference,
+                message_record,
+                sender,
+            )
+
+        if normalized_message.startswith("DONE P"):
+            mark_whatsapp_message_processed(message_record)
+
+            return JsonResponse({
+                "received": True,
+                "confirmed": False,
+                "message": "Invalid presentation reference",
+            })
+
         # Retry the acknowledgement for a reminder already confirmed
         # by this exact inbound WhatsApp message.
         if is_done and message_record.confirmed_reminder_id:
             reminder = message_record.confirmed_reminder
+
+            if is_reserved_presentation_reminder(reminder):
+                mark_whatsapp_message_processed(message_record)
+
+                return JsonResponse({
+                    "received": True,
+                    "confirmed": False,
+                    "message": "Presentation reference required",
+                })
 
             # Never allow a message to acknowledge another patient's reminder.
             if reminder.procedure.patient_id != patient.id:
@@ -955,13 +1072,10 @@ def openwa_webhook(request):
         # Find the patient's latest sent reminder
         # --------------------------------------------------
 
+        from .presentation_reminders import legacy_done_candidates
+
         reminder = (
-            Reminder.objects
-            .filter(
-                status="sent",
-                procedure__patient=patient,
-                confirmed_at__isnull=True,
-            )
+            legacy_done_candidates(patient)
             .select_related(
                 "procedure",
                 "procedure__patient",

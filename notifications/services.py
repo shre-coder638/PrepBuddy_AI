@@ -5,6 +5,15 @@ from .whatsapp import send_whatsapp_template
 
 
 def send_reminder(reminder: Reminder):
+    from .presentation_reminders import (
+        is_reserved_presentation_reminder,
+    )
+
+    if is_reserved_presentation_reminder(reminder):
+        raise PermissionError(
+            "Presentation reminders require scoped delivery."
+        )
+
     patient = reminder.procedure.patient
     step = reminder.prep_step
     procedure = reminder.procedure

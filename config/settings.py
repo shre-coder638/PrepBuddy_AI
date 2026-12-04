@@ -490,6 +490,12 @@ HTTPS_SCHEDULER_DEMO_AUTO_ENABLED = (
 )
 
 
+HTTPS_SCHEDULER_PRESENTATION_ENABLED = (
+    os.getenv("HTTPS_SCHEDULER_PRESENTATION_ENABLED", "False")
+    .strip().lower() == "true"
+)
+
+
 OPENWA_CONTACT_RELAY_URL = os.getenv(
     "OPENWA_CONTACT_RELAY_URL", ""
 ).strip()

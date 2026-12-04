@@ -213,7 +213,20 @@ def process_due_reminders(
                         reminder, demo_reminder_id, demo_scope
                     )
 
-            result = send_reminder(reminder)
+            if (
+                demo_auto
+                and demo_scope is not None
+                and "pk__in" in demo_scope
+            ):
+                from .presentation_reminders import (
+                    send_scoped_presentation_reminder,
+                )
+
+                result = send_scoped_presentation_reminder(
+                    reminder, demo_scope
+                )
+            else:
+                result = send_reminder(reminder)
 
             if isinstance(result, dict) and result:
                 message_id = result.get("messageId")
