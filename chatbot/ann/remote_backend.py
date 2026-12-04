@@ -357,12 +357,25 @@ def answer_remote_ann(
                 protocol_id=protocol_id,
             )
 
+            from .title_navigation import resolve_exact_title
+
+            title_lookup = resolve_exact_title(
+                question,
+                records,
+                protocol_id=protocol_id,
+                requires_human=requires_human,
+            )
+
             lookup_question = (
                 explanation_lookup
                 if explanation_lookup is not None
-                else normalize_preview_question(
-                    question,
-                    records,
+                else (
+                    title_lookup
+                    if title_lookup is not None
+                    else normalize_preview_question(
+                        question,
+                        records,
+                    )
                 )
             )
 

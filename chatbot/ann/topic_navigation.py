@@ -242,7 +242,9 @@ PREPARATION_CUE = re.compile(
     r"water|liquids?|skin|lotion|oil|powder|products?|"
     r"jewellery|jewelry|necklace|bracelet|earrings?|"
     r"phone|mobile|keys|belongings|accessories|"
-    r"clothing|remove|take off|khana|peena|pani|"
+    r"clothing|clothes|wear|dress|outfit|garments?|"
+    r"kapde|pehenna|pehenne|pehanne|"
+    r"remove|take off|khana|peena|pani|"
     r"paani|utarna)\b"
     r"|खाना|पीना|पानी|त्वचा|लोशन|गहने|गहनों|मोबाइल|चाबी",
     re.IGNORECASE,

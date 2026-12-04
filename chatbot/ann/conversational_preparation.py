@@ -78,7 +78,36 @@ CONVERSATIONAL_PATTERNS = {
         rf"before (?:going in for )?{ARTICLE}{XRAY}",
     ),
 
+    (14, 75): (
+        # Requests for general stored safety-screening information.
+        # These do not authorize individual device clearance.
+        rf"what (?:safety screening|safety checks) "
+        rf"(?:do i need|are required) "
+        rf"before {ARTICLE}{MRI}",
+
+        rf"what are (?:the|my) "
+        rf"(?:safety screening|safety check) instructions "
+        rf"for {ARTICLE}{MRI}",
+
+        rf"(?:can|could) you explain "
+        rf"(?:the )?{MRI} safety screening instructions",
+    ),
+
     (14, 79): (
+        # Requests for stored clothing preparation instructions.
+        rf"what (?:clothes|clothing) should i wear "
+        rf"(?:for|before|to) {ARTICLE}{MRI}",
+
+        rf"what should i wear "
+        rf"(?:for|before|to) {ARTICLE}{MRI}",
+
+        rf"how should i dress "
+        rf"(?:for|before) {ARTICLE}{MRI}",
+
+        rf"{MRI} ke liye (?:mujhe )?"
+        r"(?:kaun se|kya|kaise) kapde "
+        r"(?:pehanne|pehenne) chahiye",
+
         r"what should i do with "
         rf"(?:my |the )?{MRI_ITEMS}"
         rf"(?: (?:and|or) {MRI_ITEMS})?"

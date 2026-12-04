@@ -178,6 +178,21 @@ def answer_with_ann(
             )
             return _fallback()
 
+    # Resolve unique stored titles without broadening authorization.
+    # Supplied-corpus inference remains database-independent.
+    if corpus_records is not None:
+        from .title_navigation import resolve_exact_title
+
+        title_lookup = resolve_exact_title(
+            question,
+            corpus_records,
+            protocol_id=protocol_id,
+            requires_human=requires_human,
+        )
+
+        if title_lookup is not None:
+            question = title_lookup
+
     try:
         records = retrieve_e5_steps(
             build_retrieval_query(question, protocol_id=protocol_id),

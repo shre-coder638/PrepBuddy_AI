@@ -36,6 +36,7 @@ PROCEDURE_ALIASES = {
         "name": "x-ray",
         "patterns": [
             r"\bx\s*-\s*ray\b",
+            r"\bx\s+ray\b",
             r"\bxray\b",
             r"एक्स\s*-?\s*रे",
         ],
