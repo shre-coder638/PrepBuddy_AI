@@ -12,6 +12,7 @@ from django.views.decorators.csrf import csrf_exempt
 logger = logging.getLogger(__name__)
 
 SCHEDULER_PATH = "/internal/scheduler/v1/tick/"
+AUTOMATIC_DEMO_REQUEST = b'{"mode":"automatic-demo"}'
 
 
 def scheduler_response(payload, status=200):
@@ -80,16 +81,43 @@ def scheduler_tick(request):
             status=415,
         )
 
-    # The heartbeat accepts exactly an empty JSON object.
-    # No arbitrary task names or execution arguments.
+    # Accept only the two explicitly supported request bodies.
+    # No arbitrary task names, reminder IDs or execution arguments.
+    allowed_lengths = (
+        "2",
+        str(len(AUTOMATIC_DEMO_REQUEST)),
+    )
+
     if (
-        request.META.get("CONTENT_LENGTH") != "2"
+        request.META.get("CONTENT_LENGTH") not in allowed_lengths
         or request.META.get("QUERY_STRING")
-        or request.body != b"{}"
     ):
         return scheduler_response(
             {"error": "Invalid scheduler request"},
             status=400,
+        )
+
+    body = request.body
+
+    if (
+        body not in (b"{}", AUTOMATIC_DEMO_REQUEST)
+        or request.META.get("CONTENT_LENGTH") != str(len(body))
+    ):
+        return scheduler_response(
+            {"error": "Invalid scheduler request"},
+            status=400,
+        )
+
+    automatic_requested = body == AUTOMATIC_DEMO_REQUEST
+
+    automatic_enabled = getattr(
+        settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False
+    )
+
+    if automatic_requested != automatic_enabled:
+        return scheduler_response(
+            {"error": "Scheduler mode mismatch"},
+            status=403,
         )
 
     try:
@@ -103,6 +131,13 @@ def scheduler_tick(request):
             or result.get("success") is not True
         ):
             raise RuntimeError("Heartbeat failed.")
+
+        if automatic_requested:
+            from .scheduler_execution import run_demo_reminder_tick
+
+            return scheduler_response(
+                run_demo_reminder_tick(automatic=True)
+            )
 
         if getattr(
             settings,

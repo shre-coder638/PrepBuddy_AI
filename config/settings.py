@@ -484,6 +484,11 @@ HTTPS_SCHEDULER_DEMO_REMINDER_ID = os.getenv(
     "HTTPS_SCHEDULER_DEMO_REMINDER_ID", ""
 ).strip()
 
+HTTPS_SCHEDULER_DEMO_AUTO_ENABLED = (
+    os.getenv("HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", "False")
+    .strip().lower() == "true"
+)
+
 
 OPENWA_CONTACT_RELAY_URL = os.getenv(
     "OPENWA_CONTACT_RELAY_URL", ""

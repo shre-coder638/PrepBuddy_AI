@@ -17,6 +17,7 @@ SCHEDULER_URL = (
 
 INTERVAL_SECONDS = 60
 MAX_RESPONSE_BYTES = 4096
+AUTOMATIC_DEMO_REQUEST = b'{"mode":"automatic-demo"}'
 
 
 class SchedulerError(RuntimeError):
@@ -27,7 +28,7 @@ class SchedulerConfigurationError(SchedulerError):
     pass
 
 
-def run_tick(session, token):
+def run_tick(session, token, *, automatic=False):
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
         raise SchedulerConfigurationError(
             "Invalid scheduler token format."
@@ -35,7 +36,7 @@ def run_tick(session, token):
 
     with session.post(
         SCHEDULER_URL,
-        data=b"{}",
+        data=AUTOMATIC_DEMO_REQUEST if automatic else b"{}",
         headers={
             "Authorization": "Bearer " + token,
             "Content-Type": "application/json",
@@ -79,16 +80,22 @@ def run_tick(session, token):
                 "Invalid scheduler response."
             ) from None
 
-        if (
-            not isinstance(result, dict)
-            or set(result) != {"status", "mode"}
-            or result["status"] not in ("ok", "busy")
-            or result["mode"] not in (
+        allowed_modes = (
+            ("automatic-demo-reminders",)
+            if automatic
+            else (
                 "heartbeat-only",
                 "reconciliation",
                 "reconciliation-and-delivery",
                 "targeted-demo-reminder",
             )
+        )
+
+        if (
+            not isinstance(result, dict)
+            or set(result) != {"status", "mode"}
+            or result["status"] not in ("ok", "busy")
+            or result["mode"] not in allowed_modes
         ):
             raise SchedulerError(
                 "Unexpected scheduler response."
@@ -107,6 +114,12 @@ def main():
     mode.add_argument("--once", action="store_true")
     mode.add_argument("--loop", action="store_true")
 
+    parser.add_argument(
+        "--automatic",
+        action="store_true",
+        help="Request restricted automatic demo delivery.",
+    )
+
     args = parser.parse_args()
 
     token = os.getenv("HTTPS_SCHEDULER_TOKEN") or getpass.getpass(
@@ -123,7 +136,12 @@ def main():
 
             while True:
                 try:
-                    result = run_tick(session, token)
+                    if args.automatic:
+                        result = run_tick(
+                            session, token, automatic=True
+                        )
+                    else:
+                        result = run_tick(session, token)
 
                     print(
                         time.strftime("%Y-%m-%d %H:%M:%S"),

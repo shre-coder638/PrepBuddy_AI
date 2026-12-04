@@ -11,6 +11,13 @@ MISSED_BATCH_SIZE = 10
 def run_reconciliation_tick():
     """Run one bounded database-only reconciliation tick."""
 
+    if getattr(
+        settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False
+    ):
+        raise PermissionError(
+            "General scheduling is blocked in automatic demo mode."
+        )
+
     if connection.vendor != "postgresql":
         raise RuntimeError("Scheduler requires PostgreSQL.")
 
@@ -47,6 +54,13 @@ def run_reconciliation_tick():
 
 def run_delivery_tick():
     """Serialize reconciliation and bounded external delivery."""
+
+    if getattr(
+        settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False
+    ):
+        raise PermissionError(
+            "General scheduling is blocked in automatic demo mode."
+        )
 
     if connection.vendor != "postgresql":
         raise RuntimeError("Scheduler requires PostgreSQL.")
@@ -129,15 +143,25 @@ def run_delivery_tick():
             raise
 
 
-def run_demo_reminder_tick():
-    """Deliver only the configured synthetic reminder."""
+def run_demo_reminder_tick(*, automatic=False):
+    """Run bounded, restricted synthetic reminder delivery."""
 
     from notifications.demo_reminder import (
         configured_demo_reminder_id,
+        validate_automatic_demo_mode,
     )
     from notifications.tasks import process_due_reminders
 
-    reminder_id = configured_demo_reminder_id()
+    if type(automatic) is not bool:
+        raise PermissionError("Invalid demo scheduler mode.")
+
+    if automatic:
+        validate_automatic_demo_mode()
+        reminder_id = None
+        mode = "automatic-demo-reminders"
+    else:
+        reminder_id = configured_demo_reminder_id()
+        mode = "targeted-demo-reminder"
 
     if connection.vendor != "postgresql":
         raise RuntimeError("Scheduler requires PostgreSQL.")
@@ -160,18 +184,24 @@ def run_demo_reminder_tick():
     if not acquired:
         return {
             "status": "busy",
-            "mode": "targeted-demo-reminder",
+            "mode": mode,
         }
 
     try:
-        process_due_reminders.run(
-            batch_size=1,
-            demo_reminder_id=reminder_id,
-        )
+        if automatic:
+            process_due_reminders.run(
+                batch_size=1,
+                demo_auto=True,
+            )
+        else:
+            process_due_reminders.run(
+                batch_size=1,
+                demo_reminder_id=reminder_id,
+            )
 
         return {
             "status": "ok",
-            "mode": "targeted-demo-reminder",
+            "mode": mode,
         }
 
     finally:

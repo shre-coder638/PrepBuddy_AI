@@ -92,8 +92,19 @@ def _update_claimed_reminder(reminder, **updates):
 
 @shared_task
 def process_due_reminders(
-    *, batch_size=None, demo_reminder_id=None
+    *, batch_size=None, demo_reminder_id=None, demo_auto=False
 ):
+
+    if type(demo_auto) is not bool:
+        raise PermissionError("Invalid automatic demo selector.")
+
+    if (
+        getattr(settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False)
+        and not demo_auto
+    ):
+        raise PermissionError(
+            "Automatic demo mode requires scoped delivery."
+        )
 
     if (
         getattr(settings, "STAGING_MODE", False)
@@ -116,7 +127,23 @@ def process_due_reminders(
 
     demo_scope = None
 
-    if demo_reminder_id is not None:
+    if demo_auto:
+        from .demo_reminder import get_automatic_demo_reminder_scope
+
+        if demo_auto is not True or batch_size != 1:
+            raise PermissionError(
+                "Automatic demo requires a single reminder per tick."
+            )
+
+        if demo_reminder_id is not None:
+            raise PermissionError("Conflicting reminder selection modes.")
+
+        demo_scope = get_automatic_demo_reminder_scope()
+
+        if demo_scope is None:
+            return
+
+    elif demo_reminder_id is not None:
         from .demo_reminder import get_demo_reminder_scope
 
         if batch_size != 1:
@@ -146,10 +173,10 @@ def process_due_reminders(
     )
 
     if demo_scope is not None:
-        due_query = due_query.filter(
-            pk=demo_reminder_id,
-            **demo_scope,
-        )
+        due_query = due_query.filter(**demo_scope)
+
+        if not demo_auto:
+            due_query = due_query.filter(pk=demo_reminder_id)
 
     if batch_size is not None:
         due_query = due_query[:batch_size]
@@ -174,9 +201,17 @@ def process_due_reminders(
             if demo_scope is not None:
                 from .demo_reminder import validate_claimed_demo_reminder
 
-                validate_claimed_demo_reminder(
-                    reminder, demo_reminder_id, demo_scope
-                )
+                if demo_auto:
+                    validate_claimed_demo_reminder(
+                        reminder,
+                        reminder_id,
+                        demo_scope,
+                        automatic=True,
+                    )
+                else:
+                    validate_claimed_demo_reminder(
+                        reminder, demo_reminder_id, demo_scope
+                    )
 
             result = send_reminder(reminder)
 

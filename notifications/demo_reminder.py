@@ -20,7 +20,7 @@ DEMO_INSTRUCTION = (
 )
 
 
-def configured_demo_reminder_id():
+def validate_demo_delivery_prerequisites():
     required = (
         "STAGING_MODE",
         "STAGING_WHATSAPP_DEMO_ENABLED",
@@ -42,6 +42,16 @@ def configured_demo_reminder_id():
     if any(getattr(settings, name, False) for name in forbidden):
         raise PermissionError("Conflicting demo delivery configuration.")
 
+def configured_demo_reminder_id():
+    validate_demo_delivery_prerequisites()
+
+    if getattr(
+        settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False
+    ):
+        raise PermissionError(
+            "Targeted and automatic demo modes are exclusive."
+        )
+
     value = getattr(
         settings, "HTTPS_SCHEDULER_DEMO_REMINDER_ID", ""
     )
@@ -54,6 +64,29 @@ def configured_demo_reminder_id():
     return int(value)
 
 
+def validate_automatic_demo_mode():
+    validate_demo_delivery_prerequisites()
+
+    if not getattr(
+        settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False
+    ):
+        raise PermissionError("Automatic demo mode disabled.")
+
+    if getattr(
+        settings, "HTTPS_SCHEDULER_DEMO_REMINDER_ID", ""
+    ) != "":
+        raise PermissionError(
+            "Automatic demo mode requires an empty target ID."
+        )
+
+
+def get_automatic_demo_reminder_scope():
+    """Discover the approved synthetic procedure, or remain idle."""
+    validate_automatic_demo_mode()
+
+    return _select_demo_reminder_scope(automatic=True)
+
+
 def get_demo_reminder_scope(reminder_id):
     if (
         type(reminder_id) is not int
@@ -61,6 +94,10 @@ def get_demo_reminder_scope(reminder_id):
     ):
         raise PermissionError("Reminder not authorized.")
 
+    return _select_demo_reminder_scope(automatic=False)
+
+
+def _select_demo_reminder_scope(*, automatic):
     phone = getattr(settings, "DEMO_ALLOWED_PHONE", "")
 
     if not re.fullmatch(r"[1-9][0-9]{7,14}", phone):
@@ -78,6 +115,9 @@ def get_demo_reminder_scope(reminder_id):
         or procedure.protocol_id != DEMO_PROTOCOL_ID
         or procedure.procedure_name != DEMO_PROCEDURE_NAME
     ):
+        if automatic:
+            return None
+
         raise PermissionError("Demo procedure not uniquely identified.")
 
     return {
@@ -96,7 +136,21 @@ def get_demo_reminder_scope(reminder_id):
     }
 
 
-def validate_claimed_demo_reminder(reminder, reminder_id, scope):
+def validate_claimed_demo_reminder(
+    reminder, reminder_id, scope, *, automatic=False
+):
+    if automatic:
+        current_scope = get_automatic_demo_reminder_scope()
+
+        if current_scope is None or current_scope != scope:
+            raise PermissionError(
+                "Automatic demo procedure scope changed."
+            )
+
+        authorized_id = reminder_id
+    else:
+        authorized_id = configured_demo_reminder_id()
+
     procedure = reminder.procedure
     patient = procedure.patient
     step = reminder.prep_step
@@ -104,7 +158,7 @@ def validate_claimed_demo_reminder(reminder, reminder_id, scope):
 
     if not (
         reminder.pk == reminder_id
-        and reminder_id == configured_demo_reminder_id()
+        and reminder_id == authorized_id
         and procedure.pk == scope["procedure_id"]
         and patient.pk == scope["procedure__patient_id"]
         and patient.phone_number
