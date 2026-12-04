@@ -34,7 +34,20 @@ RETRY_DELAYS_MINUTES = {
 def _claim_reminder(reminder_id, now, *, scope=None):
     """Atomically claim one eligible pending reminder."""
     with transaction.atomic():
+        # Serialize competing claims on the reminder row itself.
+        # Eligibility must be evaluated after acquiring this lock,
+        # not from a potentially stale joined UPDATE subquery.
+        locked_ids = list(
+            Reminder.objects.select_for_update()
+            .filter(pk=reminder_id)
+            .values_list("pk", flat=True)
+        )
 
+        if not locked_ids:
+            return None
+
+        # Reevaluate all existing eligibility and scope conditions
+        # while holding the reminder row lock.
         updated = (
             Reminder.objects.filter(
                 id=reminder_id,
@@ -99,7 +112,14 @@ def process_due_reminders(
         raise PermissionError("Invalid automatic demo selector.")
 
     if (
-        getattr(settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False)
+        (
+            getattr(
+                settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False
+            )
+            or getattr(
+                settings, "HTTPS_SCHEDULER_PROTOCOL_ENABLED", False
+            )
+        )
         and not demo_auto
     ):
         raise PermissionError(
@@ -202,12 +222,19 @@ def process_due_reminders(
                 from .demo_reminder import validate_claimed_demo_reminder
 
                 if demo_auto:
-                    validate_claimed_demo_reminder(
+                    validated = validate_claimed_demo_reminder(
                         reminder,
                         reminder_id,
                         demo_scope,
                         automatic=True,
                     )
+
+                    if getattr(
+                        settings,
+                        "HTTPS_SCHEDULER_PROTOCOL_ENABLED",
+                        False,
+                    ):
+                        reminder = validated
                 else:
                     validate_claimed_demo_reminder(
                         reminder, demo_reminder_id, demo_scope
@@ -217,6 +244,11 @@ def process_due_reminders(
                 demo_auto
                 and demo_scope is not None
                 and "pk__in" in demo_scope
+                and not getattr(
+                    settings,
+                    "HTTPS_SCHEDULER_PROTOCOL_ENABLED",
+                    False,
+                )
             ):
                 from .presentation_reminders import (
                     send_scoped_presentation_reminder,
@@ -740,6 +772,9 @@ def check_missed_reminders(*, batch_size=None):
     Unbounded legacy execution also retries external alerts.
     """
 
+    if getattr(settings, "HTTPS_SCHEDULER_PROTOCOL_ENABLED", False):
+        raise PermissionError("Protocol mode requires scoped reconciliation.")
+
     if (
         getattr(settings, "STAGING_MODE", False)
         and batch_size is None
@@ -932,6 +967,9 @@ def process_single_test_reminder(reminder_id):
     Uses the patient's saved phone number and respects the WhatsApp guard.
     """
     from django.conf import settings
+
+    if getattr(settings, "HTTPS_SCHEDULER_PROTOCOL_ENABLED", False):
+        raise PermissionError("Protocol mode requires scoped automatic delivery.")
 
     if not settings.WHATSAPP_SEND_ENABLED:
         logger.warning(

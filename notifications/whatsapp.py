@@ -80,8 +80,18 @@ def _get_or_create_outbound(*, dedupe_key, purpose, chat_id, text):
             "The stored outbound message failed its integrity check."
         )
 
-    # Deliberately do not compare or replace the caller's text here.
-    # A retry must use the original persisted message, not regenerated text.
+    # Protocol-mode retries must not send instructions that have changed
+    # since the original logical send was recorded. Never overwrite it.
+    if (
+        getattr(settings, "HTTPS_SCHEDULER_PROTOCOL_ENABLED", False)
+        and purpose == "standard_reminder"
+        and stored_digest != digest
+    ):
+        raise WhatsAppPayloadConflict(
+            "Stored preparation message no longer matches the current step."
+        )
+
+    # Other modes retain the original durable retry contract.
     return outbound
 
 
@@ -379,6 +389,31 @@ def send_openwa_message(*, chat_id, text, dedupe_key, purpose):
     return result
 
 
+def format_whatsapp_reminder(
+    patient_name, procedure_name, preparation_step, instructions,
+    *, requires_confirmation=True,
+):
+    """Render the original reminder without performing a send."""
+    confirmation_instruction = (
+        "Please complete this step and reply DONE when finished."
+        if requires_confirmation
+        else "This is an informational reminder. No confirmation required."
+    )
+
+    return (
+        f"Hello {patient_name}!\n\n"
+        f"PrepBuddy Reminder\n\n"
+        f"Procedure: {procedure_name}\n\n"
+        f"Preparation step:\n"
+        f"{preparation_step}\n\n"
+        f"Instructions:\n"
+        f"{instructions}\n\n"
+        f"{confirmation_instruction}\n\n"
+        f"Have a question about your preparation instructions?\n"
+        f"Reply TALK TO ASSISTANT to chat with PrepBuddy."
+    )
+
+
 def send_whatsapp_template(
     phone_number,
     patient_name,
@@ -388,6 +423,7 @@ def send_whatsapp_template(
     *,
     dedupe_key,
     purpose,
+    requires_confirmation=True,
 ):
     """Send a PrepBuddy reminder through OpenWA."""
 
@@ -398,17 +434,9 @@ def send_whatsapp_template(
 
     chat_id = f"{phone}@c.us"
 
-    message = (
-        f"Hello {patient_name}!\n\n"
-        f"PrepBuddy Reminder\n\n"
-        f"Procedure: {procedure_name}\n\n"
-        f"Preparation step:\n"
-        f"{preparation_step}\n\n"
-        f"Instructions:\n"
-        f"{instructions}\n\n"
-        f"Please complete this step and reply DONE when finished.\n\n"
-        f"Have a question about your preparation instructions?\n"
-        f"Reply TALK TO ASSISTANT to chat with PrepBuddy."
+    message = format_whatsapp_reminder(
+        patient_name, procedure_name, preparation_step, instructions,
+        requires_confirmation=requires_confirmation,
     )
 
     result = send_openwa_message(

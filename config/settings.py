@@ -490,6 +490,12 @@ HTTPS_SCHEDULER_DEMO_AUTO_ENABLED = (
 )
 
 
+HTTPS_SCHEDULER_PROTOCOL_ENABLED = (
+    os.getenv("HTTPS_SCHEDULER_PROTOCOL_ENABLED", "False")
+    .strip().lower() == "true"
+)
+
+
 HTTPS_SCHEDULER_PRESENTATION_ENABLED = (
     os.getenv("HTTPS_SCHEDULER_PRESENTATION_ENABLED", "False")
     .strip().lower() == "true"

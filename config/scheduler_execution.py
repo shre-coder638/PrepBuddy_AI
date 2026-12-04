@@ -11,8 +11,13 @@ MISSED_BATCH_SIZE = 10
 def run_reconciliation_tick():
     """Run one bounded database-only reconciliation tick."""
 
-    if getattr(
-        settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False
+    if (
+        getattr(
+            settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False
+        )
+        or getattr(
+            settings, "HTTPS_SCHEDULER_PROTOCOL_ENABLED", False
+        )
     ):
         raise PermissionError(
             "General scheduling is blocked in automatic demo mode."
@@ -55,8 +60,13 @@ def run_reconciliation_tick():
 def run_delivery_tick():
     """Serialize reconciliation and bounded external delivery."""
 
-    if getattr(
-        settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False
+    if (
+        getattr(
+            settings, "HTTPS_SCHEDULER_DEMO_AUTO_ENABLED", False
+        )
+        or getattr(
+            settings, "HTTPS_SCHEDULER_PROTOCOL_ENABLED", False
+        )
     ):
         raise PermissionError(
             "General scheduling is blocked in automatic demo mode."
@@ -189,6 +199,12 @@ def run_demo_reminder_tick(*, automatic=False):
 
     try:
         if automatic:
+            if getattr(settings, "HTTPS_SCHEDULER_PROTOCOL_ENABLED", False):
+                from notifications.protocol_reconciliation import reconcile_protocol_tick
+
+                if not reconcile_protocol_tick():
+                    return {"status": "ok", "mode": mode}
+
             process_due_reminders.run(
                 batch_size=1,
                 demo_auto=True,

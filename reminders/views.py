@@ -33,6 +33,19 @@ def sync_procedure_status(procedure):
             procedure.status = current.status
             return
 
+        from notifications.protocol_reconciliation import (
+            is_scoped_protocol_patient, scoped_staff_tracking_status,
+        )
+
+        if is_scoped_protocol_patient(current):
+            target = scoped_staff_tracking_status(current)
+            if target is not None and current.status != target:
+                current.status = target
+                current.save(update_fields=["status", "updated_at"])
+            procedure.status = current.status
+            procedure.updated_at = current.updated_at
+            return
+
         has_missed_critical = Reminder.objects.filter(
             procedure=current,
             status="missed",
@@ -80,6 +93,20 @@ def confirm_reminder(request, token):
         procedure = Procedure.objects.select_for_update().get(
             pk=reminder.procedure_id
         )
+
+        from notifications.protocol_reconciliation import is_scoped_protocol_patient
+
+        if is_scoped_protocol_patient(procedure):
+            from notifications.presentation_reminders import is_reserved_presentation_reminder
+
+            if (
+                not reminder.prep_step.requires_confirmation
+                or is_reserved_presentation_reminder(reminder)
+            ):
+                return Response(
+                    {"error": "This reminder is not eligible for standard completion confirmation."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         if reminder.status == "confirmed":
             # Also repairs existing records whose reminder was confirmed

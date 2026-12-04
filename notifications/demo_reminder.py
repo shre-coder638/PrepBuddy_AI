@@ -84,6 +84,13 @@ def get_automatic_demo_reminder_scope():
     """Discover the approved synthetic procedure, or remain idle."""
     validate_automatic_demo_mode()
 
+    if getattr(
+        settings, "HTTPS_SCHEDULER_PROTOCOL_ENABLED", False
+    ):
+        from .protocol_scheduling import get_protocol_reminder_scope
+
+        return get_protocol_reminder_scope()
+
     return _select_demo_reminder_scope(automatic=True)
 
 
@@ -163,6 +170,20 @@ def validate_claimed_demo_reminder(
         if current_scope is None or current_scope != scope:
             raise PermissionError(
                 "Automatic demo procedure scope changed."
+            )
+
+        if getattr(
+            settings, "HTTPS_SCHEDULER_PROTOCOL_ENABLED", False
+        ):
+            from .protocol_scheduling import (
+                validate_claimed_protocol_reminder,
+            )
+
+            if reminder.pk != reminder_id:
+                raise PermissionError("Reminder identity mismatch.")
+
+            return validate_claimed_protocol_reminder(
+                reminder, current_scope
             )
 
         if "pk__in" in current_scope:

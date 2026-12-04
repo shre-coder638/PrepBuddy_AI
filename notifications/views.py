@@ -655,6 +655,13 @@ def openwa_webhook(request):
                 "message": "Invalid presentation reference",
             })
 
+        if is_done and getattr(
+            settings, "HTTPS_SCHEDULER_PROTOCOL_ENABLED", False
+        ):
+            from .protocol_confirmation import handle_protocol_done
+
+            return handle_protocol_done(patient, message_record, sender)
+
         # Retry the acknowledgement for a reminder already confirmed
         # by this exact inbound WhatsApp message.
         if is_done and message_record.confirmed_reminder_id:
