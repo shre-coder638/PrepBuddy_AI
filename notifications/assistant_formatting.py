@@ -127,7 +127,134 @@ def humanize_grounded_reply(answer, sources, needs_clinical_team):
     return answer
 
 
-def format_assistant_reply(result):
+def compact_protocol_overview(result, *, protocol_id):
+    """Convert only a verified oversized overview into safe navigation."""
+
+    import json
+    import logging
+
+    from chatbot.response_generator import COMMUNICATION_PREFIXES
+    from chatbot.ann.protocol_records import load_protocol_records
+    from chatbot.ann.protocol_overview import build_protocol_overview
+    from chatbot.ann.topic_navigation import build_topic_navigation
+
+    if type(protocol_id) is not int or protocol_id < 1:
+        return None
+
+    if result.get("needs_clinical_team") is not False:
+        return None
+
+    answer = result.get("answer")
+    sources = result.get("sources")
+
+    if not isinstance(answer, str):
+        return None
+
+    if not isinstance(sources, list) or not sources:
+        return None
+
+    if message_units(answer) <= MAX_ASSISTANT_MESSAGE_UNITS:
+        return None
+
+    # Recognize only the existing deterministic overview contract.
+    body = answer
+    style = "neutral"
+
+    for candidate, prefix in COMMUNICATION_PREFIXES.items():
+
+        marker = prefix + "\n\n"
+
+        if answer.startswith(marker):
+            body = answer[len(marker):]
+            style = candidate
+            break
+
+    if not body.startswith("Stored protocol overview: "):
+        return None
+
+    try:
+        # Never construct navigation from source metadata alone.
+        records = load_protocol_records(protocol_id)
+
+        if not records:
+            return None
+
+        if any(
+            type(record.get("protocol_id")) is not int
+            or record["protocol_id"] != protocol_id
+            for record in records
+        ):
+            return None
+
+        expected = build_protocol_overview(
+            protocol_id,
+            communication_style=style,
+            corpus_records=records,
+        )
+
+        if expected is None:
+            return None
+
+        if answer != expected["answer"]:
+            return None
+
+        # Compare serialized source metadata to avoid accepting
+        # values such as True as equivalent to integer IDs.
+        if json.dumps(
+            sources,
+            sort_keys=True,
+            allow_nan=False,
+        ) != json.dumps(
+            expected["sources"],
+            sort_keys=True,
+            allow_nan=False,
+        ):
+            return None
+
+        navigation = build_topic_navigation(
+            records,
+            protocol_id=protocol_id,
+        )
+
+        if navigation is None:
+            return None
+
+        if navigation.get("needs_clinical_team") is not False:
+            return None
+
+        if navigation.get("sources") != []:
+            return None
+
+        menu = navigation.get("answer")
+
+        if not isinstance(menu, str) or not menu.strip():
+            return None
+
+        compact = (
+            "Your complete preparation instructions are too long "
+            "for one WhatsApp message. You can review them one "
+            "topic at a time."
+            "\n\n"
+            + menu
+            + "\n\n"
+            "Please follow your complete official preparation "
+            "instructions."
+        )
+
+        if message_units(compact) > MAX_ASSISTANT_MESSAGE_UNITS:
+            return None
+
+        return compact
+
+    except Exception:
+        # Fail closed without exposing patient or protocol content.
+        logging.getLogger(__name__).warning(
+            "Compact protocol overview validation failed."
+        )
+        return None
+
+
+def format_assistant_reply(result, *, protocol_id=None):
 
     answer = result.get("answer", "")
 
@@ -158,6 +285,15 @@ def format_assistant_reply(result):
                 answer = f"{answer}\n\nPreparation step: {step}"
 
     if message_units(answer) > MAX_ASSISTANT_MESSAGE_UNITS:
+
+        compact = compact_protocol_overview(
+            result,
+            protocol_id=protocol_id,
+        )
+
+        if compact is not None:
+            return compact
+
         return LONG_ANSWER
 
     return answer

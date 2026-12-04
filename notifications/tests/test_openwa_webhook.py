@@ -1815,3 +1815,254 @@ def test_followup_context_isolated_after_procedure_switch(
     assert mock_answer.call_args.kwargs[
         "protocol_id"
     ] == upcoming.protocol_id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How do I prepare for my procedure?",
+        "Procedure se pehle kya taiyari karni hai?",
+    ],
+)
+@pytest.mark.parametrize("foreign_scope", [False, True])
+@patch("notifications.views.answer_question")
+@patch("notifications.views.send_openwa_message")
+@patch("notifications.views.requests.get")
+def test_oversized_overview_webhook_delivery(
+    mock_get,
+    mock_send,
+    mock_answer,
+    webhook_client,
+    setup_data,
+    question,
+    foreign_scope,
+):
+    """Verify compact overview delivery, scope and idempotency."""
+
+    from copy import deepcopy
+
+    from protocols.models import PrepStep
+
+    from chatbot.ann.protocol_records import load_protocol_records
+    from chatbot.ann.protocol_overview import build_protocol_overview
+
+    from notifications.models import WhatsAppConversationMessage
+    from notifications.assistant_formatting import (
+        LONG_ANSWER,
+        MAX_ASSISTANT_MESSAGE_UNITS,
+        message_units,
+    )
+
+    procedure = setup_data["procedure"]
+    protocol_id = procedure.protocol_id
+
+    instruction = (
+        "Read the stored synthetic preparation notice. " * 20
+    ).strip()
+
+    # Expand the existing two-step test protocol to eleven steps.
+    PrepStep.objects.filter(
+        protocol_id=protocol_id,
+    ).update(instruction=instruction)
+
+    for index in range(3, 12):
+
+        PrepStep.objects.create(
+            protocol=procedure.protocol,
+            title=f"Preparation topic {index}",
+            instruction=instruction,
+            minutes_before_procedure=60,
+            is_critical=False,
+        )
+
+    records = load_protocol_records(protocol_id)
+
+    assert len(records) == 11
+
+    response_records = deepcopy(records)
+    response_protocol_id = protocol_id
+
+    if foreign_scope:
+
+        response_protocol_id = protocol_id + 10000
+
+        for record in response_records:
+
+            record["protocol_id"] = response_protocol_id
+            record["protocol"] = "Foreign test protocol"
+            record["step"] = "Foreign " + record["step"]
+
+    generated_results = []
+
+    def build_answer(
+        incoming_question,
+        *,
+        protocol_id,
+        communication_style,
+        requires_human,
+    ):
+
+        assert protocol_id == procedure.protocol_id
+        assert incoming_question == question
+        assert requires_human is False
+
+        result = build_protocol_overview(
+            response_protocol_id,
+            communication_style=communication_style,
+            corpus_records=response_records,
+        )
+
+        assert result is not None
+
+        assert (
+            message_units(result["answer"])
+            > MAX_ASSISTANT_MESSAGE_UNITS
+        )
+
+        generated_results.append(result)
+
+        return result
+
+    mock_answer.side_effect = build_answer
+
+    mock_get.return_value = Mock(
+        status_code=200,
+        text='{"phone":"910000000001"}',
+    )
+
+    mock_get.return_value.json.return_value = {
+        "phone": "910000000001",
+    }
+
+    mock_send.return_value = {
+        "success": True,
+        "messageId": "compact-overview-test-outbound",
+    }
+
+    activation = post_event(
+        webhook_client,
+        "message.received",
+        {
+            "id": "compact-overview-activation",
+            "from": "910000000001@c.us",
+            "body": "TALK TO ASSISTANT",
+        },
+    )
+
+    assert activation.status_code == 200
+
+    mock_send.reset_mock()
+
+    reminders_before = list(
+        Reminder.objects.filter(
+            procedure=procedure,
+        ).order_by("pk").values()
+    )
+
+    inbound = {
+        "id": "compact-overview-question",
+        "from": "910000000001@c.us",
+        "body": question,
+    }
+
+    response = post_event(
+        webhook_client,
+        "message.received",
+        inbound,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["answered"] is True
+
+    mock_answer.assert_called_once()
+    mock_send.assert_called_once()
+
+    outbound = mock_send.call_args.kwargs
+
+    assert outbound["purpose"] == "assistant_answer"
+
+    assert outbound["dedupe_key"] == (
+        "inbound:compact-overview-question:assistant_answer"
+    )
+
+    sent_text = outbound["text"]
+
+    assert (
+        message_units(sent_text)
+        <= MAX_ASSISTANT_MESSAGE_UNITS
+    )
+
+    if foreign_scope:
+
+        assert sent_text == LONG_ANSWER
+
+        for record in response_records:
+            assert record["step"] not in sent_text
+
+    else:
+
+        assert sent_text != LONG_ANSWER
+        assert "one topic at a time" in sent_text
+        assert "exact title" in sent_text
+        assert "clinical team" in sent_text
+
+        assert (
+            "complete official preparation instructions"
+            in sent_text
+        )
+
+        for record in records:
+
+            assert record["step"] in sent_text
+
+            assert record["instruction"] not in sent_text
+
+    assert len(generated_results) == 1
+
+    assert WhatsAppConversationMessage.objects.filter(
+        procedure=procedure,
+        protocol_id_at_message=protocol_id,
+        role="patient",
+        content=question,
+    ).count() == 1
+
+    assert WhatsAppConversationMessage.objects.filter(
+        procedure=procedure,
+        protocol_id_at_message=protocol_id,
+        role="assistant",
+        content=sent_text,
+    ).count() == 1
+
+    message_record = ProcessedWhatsAppMessage.objects.get(
+        message_id=inbound["id"],
+    )
+
+    assert message_record.is_processed is True
+
+    # Re-delivery of the same webhook must not send another reply.
+    duplicate = post_event(
+        webhook_client,
+        "message.received",
+        inbound,
+    )
+
+    assert duplicate.status_code == 200
+
+    mock_send.assert_called_once()
+    mock_answer.assert_called_once()
+
+    assert WhatsAppConversationMessage.objects.filter(
+        procedure=procedure,
+        protocol_id_at_message=protocol_id,
+        role="assistant",
+        content=sent_text,
+    ).count() == 1
+
+    reminders_after = list(
+        Reminder.objects.filter(
+            procedure=procedure,
+        ).order_by("pk").values()
+    )
+
+    assert reminders_after == reminders_before

@@ -864,7 +864,14 @@ def openwa_webhook(request):
                         )
                 from .assistant_formatting import format_assistant_reply
 
-                answer = format_assistant_reply(result)
+                answer = format_assistant_reply(
+                    result,
+                    protocol_id=(
+                        procedure.protocol_id
+                        if procedure is not None
+                        else None
+                    ),
+                )
 
                 reply_send_started = True
 
