@@ -379,6 +379,21 @@ def answer_remote_ann(
                 )
             )
 
+            # Resolve bounded everyday requests through the existing
+            # exact-title authorization path. Never replace safety checks.
+            from .natural_topics import topic_for_question, resolve_natural_topic
+
+            natural_topic = None
+            if lookup_question == question:
+                natural_topic = topic_for_question(question)
+                if natural_topic is not None:
+                    natural_lookup = resolve_natural_topic(
+                        question, records, protocol_id=protocol_id,
+                        requires_human=requires_human,
+                    )
+                    if natural_lookup is not None:
+                        lookup_question = natural_lookup
+
             request_arguments = validate_payload({
                 **arguments,
                 "question": lookup_question,
@@ -408,6 +423,7 @@ def answer_remote_ann(
                 validated == fallback()
                 and lookup_question == question
                 and explanation_lookup is None
+                and natural_topic is None
                 and isinstance(result, dict)
                 and set(result) == {
                     "answer",
